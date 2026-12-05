@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Medusa K-006 – Binance Vision nyilvános archívum (data.binance.vision), USD-M futures: funding, prémiumindex, metrics.
+"""Medusa K-006 – Binance Vision nyilvános archívum (data.binance.vision): USD-M futures (funding, prémiumindex, metrics)
+és opciós volatilitási index (BVOLIndex).
 
 NEM a Binance REST API (az USA-beli IP-ről tiltott), hanem a statikus archívum. Kulcs nem kell.
 Szimbólumok: BTCUSDT, ETHUSDT. A tényleges fájlokat a bucket listázásával veszi
 (https://s3-ap-northeast-1.amazonaws.com/data.binance.vision?prefix=...), és a
 https://data.binance.vision/data/futures/um/... címről tölti le; minden zip-et a .CHECKSUM (SHA-256) alapján ellenőriz,
-eltérésnél nem ment. Manifest: data/binance_futures/manifest.csv (file, sha256, rows, fetched_utc) – a már feldolgozott
+eltérésnél nem ment. Manifest: data/binance_futures/manifest.csv (file, sha256, rows = a fájlból tárolt – órás
+összesítésnél órás – sorok száma, fetched_utc) – a már feldolgozott
 fájlokat kihagyja, így az ismételt futtatás biztonságos, a visszamenőleges letöltés darabolva folytatódik
 (--max-files, --time-limit).
 
@@ -34,6 +36,18 @@ fájlokat kihagyja, így az ismételt futtatás biztonságos, a visszamenőleges
    Kimenet: data/binance_futures/metrics_1h/<SYM>.csv
    Oszlopok: ts_s (az óra kezdete), time_utc (az óra kezdete), create_time_utc (a megtartott rekord ideje), metrikák.
 
+4) BVOLIndex (opciós implikált volatilitási index) – napi fájlok:
+   data/option/daily/BVOLIndex/<BTCBVOLUSDT|ETHBVOLUSDT>/<SYM>-BVOLIndex-YYYY-MM-DD.zip
+   Élő ellenőrzés (2026-12-05): mindkettő 2023-06-20-tól, 1238 napi fájl; hiányzó napok (mindkét szimbólumra azonosak):
+   2023-09-25, 2023-10-24, 2024-06-11–12, 2024-06-30, 2025-12-15 – 2026-01-04. Havi fájl nincs.
+   Fájloszlopok (fejlécből): calc_time (ms), symbol, base_asset, quote_asset, index_value; kb. másodpercenként egy sor
+   (napi kb. 85 000 sor, zip kb. 0,5 MB).
+   Méret miatt órás összesítés (UTC-óra, calc_time szerint): open = az óra első, close = az óra utolsó rekordjának
+   értéke (változatlanul), high/low az órán belüli szélsőérték, n_obs a sorok száma, last_calc_time_ms az utolsó rekord
+   ideje. Ez az óra végén ismert állapot. A teljes másodperces adat a manifestben rögzített SHA-256-tal reprodukálható.
+   Kimenet: data/binance_options/bvol_1h/<BTCBVOLUSDT|ETHBVOLUSDT>.csv (a manifest közös:
+   data/binance_futures/manifest.csv, a fájlnév „option/daily/BVOLIndex/...” előtaggal).
+
 Közzétételi késés: a napi fájlok kb. 07:30–10:00 UTC között jelennek meg a következő napon; a havi fájlok
 a hónap lezárása után néhány nappal.
 Licenc: CC BY-NC-SA 4.0 (Binance Vision Dataset Terms), forrásmegjelölés: „Data source: Binance Vision (data.binance.vision)”.
@@ -47,6 +61,7 @@ from k006_common import Http, ErrorLog, Table, Deadline, base_args, out_root, ut
 LIST = "https://s3-ap-northeast-1.amazonaws.com/data.binance.vision"
 BASE = "https://data.binance.vision/"
 SYMBOLS = ["BTCUSDT", "ETHUSDT"]
+BVOL_SYMBOLS = {"BTCUSDT": "BTCBVOLUSDT", "ETHUSDT": "ETHBVOLUSDT"}
 START_MONTH = "2020-01"
 METRIC_COLS = ["create_time", "symbol", "sum_open_interest", "sum_open_interest_value",
                "count_toptrader_long_short_ratio", "sum_toptrader_long_short_ratio",
@@ -137,6 +152,37 @@ def parse_metrics(zb):
     return out, (header or METRIC_COLS)
 
 
+def parse_bvol(zb):
+    """Másodperces BVOL-indexsorok -> UTC-órás összesítés (open/high/low/close az óra sorai calc_time szerint)."""
+    hours = {}
+    for r in csv_rows(zb):
+        if not r or not r[0].strip().isdigit():
+            continue  # fejléc
+        ms = to_ms(r[0])
+        v = r[4]
+        fv = float(v)
+        hour = ms // 1000 - (ms // 1000) % 3600
+        h = hours.get(hour)
+        if h is None:
+            hours[hour] = {"first": (ms, v), "last": (ms, v), "high": (fv, v), "low": (fv, v), "n": 1, "sym": r[1]}
+            continue
+        if ms < h["first"][0]:
+            h["first"] = (ms, v)
+        if ms >= h["last"][0]:
+            h["last"] = (ms, v)
+        if fv > h["high"][0]:
+            h["high"] = (fv, v)
+        if fv < h["low"][0]:
+            h["low"] = (fv, v)
+        h["n"] += 1
+    out = []
+    for hour, h in hours.items():
+        out.append({"ts_s": hour, "time_utc": iso(hour), "last_calc_time_ms": h["last"][0], "symbol": h["sym"],
+                    "open": h["first"][1], "high": h["high"][1], "low": h["low"][1], "close": h["last"][1],
+                    "n_obs": h["n"]})
+    return out
+
+
 def main():
     p = base_args("Binance Vision USD-M futures archívum (K-006, 3.2)")
     p.add_argument("--max-files", type=int, default=0, help="legfeljebb ennyi új zip-et dolgoz fel (0 = korlátlan)")
@@ -144,6 +190,7 @@ def main():
                    help="ellenőrzéshez: típusonként és szimbólumonként csak a legújabb N fájl (a PR-ellenőrzés --dry-run módban használja)")
     args = p.parse_args()
     root = out_root(args, "binance_futures")
+    root_opt = out_root(args, "binance_options")
     stamp = utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
     http = Http(min_interval=0.05)
     log = ErrorLog(root, args.dry_run)
@@ -157,7 +204,7 @@ def main():
     processed = 0
     today = utcnow().date()
     tables = []
-    jobs_f, jobs_p, jobs_m = [], [], []
+    jobs_f, jobs_p, jobs_m, jobs_b = [], [], [], []
 
     def budget_ok():
         return not deadline.over() and (args.max_files <= 0 or processed < args.max_files)
@@ -176,6 +223,21 @@ def main():
                      "count_long_short_ratio", "sum_taker_long_short_vol_ratio"],
                     "ts_s", lambda r: int(r["ts_s"]), lambda r: int(r["ts_s"]), 3 * 86400, stamp)
         tables += [(f"funding {sym}", t_f), (f"premium_1h {sym}", t_p), (f"metrics_1h {sym}", t_m)]
+
+        # opciós volatilitási index (BVOL) – külön kimeneti mappa: data/binance_options/bvol_1h/
+        bsym = BVOL_SYMBOLS[sym]
+        t_b = Table(os.path.join(root_opt, "bvol_1h", f"{bsym}.csv"),
+                    ["ts_s", "time_utc", "last_calc_time_ms", "symbol", "open", "high", "low", "close", "n_obs"],
+                    "ts_s", lambda r: int(r["ts_s"]), lambda r: int(r["ts_s"]), 3 * 86400, stamp)
+        tables.append((f"bvol_1h {bsym}", t_b))
+        try:
+            b_keys = [k for k in list_keys(http, f"data/option/daily/BVOLIndex/{bsym}/") if k[-14:-4] < today.isoformat()]
+            print(f"{bsym}: listázva BVOLIndex {len(b_keys)} napi fájl")
+            if args.sample > 0:
+                b_keys = sorted(b_keys)[-args.sample:]
+            jobs_b += [(k, t_b, "b") for k in b_keys]
+        except Exception as e:  # noqa: BLE001
+            log.add(f"listázás {bsym}", e)
 
         try:
             f_keys = [k for k in list_keys(http, f"data/futures/um/monthly/fundingRate/{sym}/")
@@ -203,9 +265,10 @@ def main():
 
     # sorrend: funding (mindkét szimbólum), prémium, majd metrics a legújabb naptól visszafelé,
     # hogy darabolt visszamenőleges letöltés közben is a friss adat kerüljön be először
-    jobs_m.sort(key=lambda j: j[0][-14:-4], reverse=True)
-    for key, table, kind in jobs_f + jobs_p + jobs_m:
-        rel = key.replace("data/futures/um/", "")
+    # a napi metrics- és BVOL-fájlok együtt, dátum szerint a legújabbtól visszafelé
+    jobs_d = sorted(jobs_m + jobs_b, key=lambda j: j[0][-14:-4], reverse=True)
+    for key, table, kind in jobs_f + jobs_p + jobs_d:
+        rel = key.replace("data/futures/um/", "") if key.startswith("data/futures/um/") else key[len("data/"):]
         if rel in done:
             continue
         if not budget_ok():
@@ -216,6 +279,8 @@ def main():
                 rows = parse_funding(data)
             elif kind == "p":
                 rows = parse_premium(data)
+            elif kind == "b":
+                rows = parse_bvol(data)
             else:
                 rows, hdr = parse_metrics(data)
                 if hdr != METRIC_COLS:

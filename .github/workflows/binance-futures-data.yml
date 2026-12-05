@@ -1,6 +1,7 @@
 name: binance-futures-data
 
-# K-006: Binance Vision USD-M futures archívum (fundingRate, premiumIndexKlines 1h, metrics → órás).
+# K-006: Binance Vision archívum: USD-M futures (fundingRate, premiumIndexKlines 1h, metrics → órás)
+# és opciós volatilitási index (BVOLIndex → órás).
 on:
   schedule:
     - cron: "23 3 * * *"
@@ -36,14 +37,16 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Binance Vision USD-M futures (BTCUSDT, ETHUSDT) – K-006
+      - name: Binance Vision USD-M futures (BTCUSDT, ETHUSDT) és BVOLIndex – K-006
         run: python scripts/fetch_binance_futures.py $ARGS
       - name: Mentés a tárolóba
         if: always() && github.event_name != 'pull_request'
         run: |
           git config user.name "medusa-data-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ -e data/binance_futures ]; then git add data/binance_futures; fi
+          for d in data/binance_futures data/binance_options; do
+            if [ -e "$d" ]; then git add "$d"; fi
+          done
           if git diff --cached --quiet; then
             echo "Nincs új adat."
           else
