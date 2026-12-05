@@ -24,7 +24,9 @@ permissions:
   contents: write
 
 concurrency:
-  group: medusa-data-push
+  # a pusholó futások közös csoportja medusa-data-push; a PR-ellenőrzés (--dry-run, nem pushol) külön csoportban fut,
+  # hogy várakozó futásként ne szorítson ki ütemezett adatgyűjtést (egy csoportban csak egy várakozó lehet)
+  group: ${{ github.event_name == 'pull_request' && format('pr-check-{0}-{1}', github.workflow, github.ref) || 'medusa-data-push' }}
   cancel-in-progress: false
 
 jobs:
