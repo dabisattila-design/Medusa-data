@@ -20,9 +20,11 @@ Forrás: Deribit JSON-RPC over HTTP, https://www.deribit.com/api/v2/public/ (nyi
    ablakokban, visszafelé lapozva tölt le, amíg üres ablakot nem kap (élő ellenőrzés: kb. 2019-05-től van adat).
    Kimenet: data/deribit/funding_1h/<BTC|ETH>.csv
 
-Közzétételi késés: valós idejű (az órás sor az óra végén lezárul). Frissítés: az external-data munkafolyamat (napi 4×).
-Licenc / felhasználási feltétel: a Deribit általános felhasználási feltételei vonatkoznak rá; a piaci adat
-nyilvános újraközléséről lásd a README „Adatforrások és licencek” táblázatát és a PR-leírást.
+Közzétételi késés: valós idejű (az órás sor az óra végén lezárul).
+Felhasználási feltétel: a Deribit Exchange Membership Terms (Deribit FZE) 2.10. pontja a piaci és származtatott adat
+közzétételét írásos engedélyhez köti (D-012 tervezet, 6. pont). Ezért a szkript a nyilvános tároló data/ mappájába
+NEM ír: mentéshez kötelező a --root <helyi vagy privát mappa>; --dry-run módban (PR-ellenőrzés) nem ment semmit.
+Az external-data munkafolyamat csak PR-ellenőrzésként futtatja. Visszakapcsolás csak a Deribit írásos engedélyével.
 Állapot: data/deribit/state.json (melyik fájl visszamenőleges letöltése teljes).
 Kilépési kód: 1, ha bármelyik fő lekérés meghiúsult (a sikeres részek ekkor is mentésre kerülnek).
 """
@@ -116,6 +118,10 @@ def funding(http, cur, table, now_ms, state, skey, deadline):
 def main():
     p = base_args("Deribit DVOL és perpetual funding letöltése (K-006, 3.1)")
     args = p.parse_args()
+    if not args.root and not args.dry_run:
+        print("A Deribit-adat nem kerülhet a nyilvános tárolóba (tagsági feltételek 2.10.): "
+              "mentéshez adj meg --root <helyi/privát mappa> kapcsolót, vagy használd a --dry-run módot.", file=sys.stderr)
+        return 2
     root = out_root(args, "deribit")
     stamp = utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
     now_ms = int(time.time() * 1000)

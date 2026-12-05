@@ -1,6 +1,6 @@
 name: external-data
 
-# K-006: külső, kulcs nélküli források (Deribit, Kraken Futures, Coinbase + Kraken USDTUSD, Fear & Greed,
+# K-006: külső, kulcs nélküli források (Deribit csak PR-ellenőrzésként, Kraken Futures, Coinbase + Kraken USDTUSD, Fear & Greed,
 # Coin Metrics, CFTC). Minden forrás külön lépés: egy hibás forrás nem állítja meg a többit.
 on:
   schedule:
@@ -39,7 +39,11 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Deribit (DVOL, perpetual funding)
+      # Deribit: a nyers adat nem kerülhet nyilvános tárolóba (Deribit tagsági feltételek 2.10. pont; D-012 tervezet,
+      # 6. pont), ezért ütemezett és kézi futásban nem fut, csak PR-ellenőrzésként (--dry-run, nem ment).
+      # Visszakapcsolás csak a Deribit írásos engedélye után: a feltétel törlése és a data/deribit felvétele a mentésbe.
+      - name: Deribit (DVOL, perpetual funding) – csak PR-ellenőrzés
+        if: github.event_name == 'pull_request'
         continue-on-error: true
         run: python scripts/fetch_deribit.py $ARGS
       - name: Kraken Futures (funding, analitika)
@@ -62,7 +66,7 @@ jobs:
         run: |
           git config user.name "medusa-data-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for d in data/deribit data/kraken_futures data/coinbase data/kraken_usdt data/fng data/coinmetrics data/cftc; do
+          for d in data/kraken_futures data/coinbase data/kraken_usdt data/fng data/coinmetrics data/cftc; do
             if [ -e "$d" ]; then git add "$d"; fi
           done
           if git diff --cached --quiet; then
