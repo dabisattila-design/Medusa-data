@@ -1,0 +1,63 @@
+name: binance-futures-data
+
+# K-006: Binance Vision archívum: USD-M futures (fundingRate, premiumIndexKlines 1h, metrics → órás)
+# és opciós volatilitási index (BVOLIndex → órás).
+on:
+  schedule:
+    - cron: "23 3 * * *"
+    - cron: "47 8 * * *"     # a napi metrics-fájl kb. 07:30–10:00 UTC között jelenik meg
+    - cron: "47 10 * * *"
+    - cron: "47 16 * * *"
+  workflow_dispatch: {}       # kézi indítás (a visszamenőleges letöltéshez többször is)
+  pull_request:
+    paths:
+      - ".github/workflows/binance-futures-data.yml"
+      - "scripts/k006_common.py"
+      - "scripts/fetch_binance_futures.py"
+
+permissions:
+  contents: write
+
+concurrency:
+  # a pusholó futások közös csoportja medusa-data-push; a PR-ellenőrzés (--dry-run, nem pushol) külön csoportban fut,
+  # hogy várakozó futásként ne szorítson ki ütemezett adatgyűjtést (egy csoportban csak egy várakozó lehet)
+  group: ${{ github.event_name == 'pull_request' && format('pr-check-{0}-{1}', github.workflow, github.ref) || 'medusa-data-push' }}
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # PR: csak ellenőrzés típusonként 2 legfrissebb fájllal; ütemezett futás: legfeljebb 15 perc, hogy a közös
+      # medusa-data-push csoportot ne tartsa sokáig (a többi munkafolyamat addig várakozik); kézi indítás: 38 perc.
+      ARGS: >-
+        ${{ github.event_name == 'pull_request' && '--dry-run --sample 2' ||
+            (github.event_name == 'schedule' && '--time-limit 900' || '--time-limit 2280') }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Binance Vision USD-M futures (BTCUSDT, ETHUSDT) és BVOLIndex – K-006
+        run: python scripts/fetch_binance_futures.py $ARGS
+      - name: Mentés a tárolóba
+        if: always() && github.event_name != 'pull_request'
+        run: |
+          git config user.name "medusa-data-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for d in data/binance_futures data/binance_options; do
+            if [ -e "$d" ]; then git add "$d"; fi
+          done
+          if git diff --cached --quiet; then
+            echo "Nincs új adat."
+          else
+            git commit -m "binance futures: $(date -u +%Y-%m-%dT%H:%MZ)"
+            ok=0
+            for i in 1 2 3; do
+              if git pull --rebase && git push; then ok=1; break; fi
+              git rebase --abort 2>/dev/null || true
+              echo "Push sikertelen ($i/3)"; sleep 20
+            done
+            [ "$ok" = 1 ]
+          fi
