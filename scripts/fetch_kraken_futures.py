@@ -20,7 +20,10 @@
    Csak lezárt időszakot ment (ts + interval <= lekérés ideje).
    Kimenet: data/kraken_futures/<type>/<SYMBOL>_<1d|1h>.csv
 
-Közzétételi késés: valós idejű. Licenc / felhasználási feltétel: Kraken általános feltételei (lásd README, PR).
+Közzétételi késés: valós idejű.
+Felhasználási feltétel: Kraken Global Terms 8–9. pont („only for your own benefit”; nem tehető hozzáférhetővé harmadik
+félnek) – a nyers adat ezért nem kerül nyilvános tárolóba (felhasználói döntés, 2026-12-05). Mentéshez kötelező a
+--root <helyi/privát mappa>; a gyűjtés a privát dabisattila-design/Medusa-data-private tárolóban fut.
 Kilépési kód: 1, ha bármelyik fő lekérés meghiúsult (a sikeres részek ekkor is mentésre kerülnek).
 """
 import os, sys, time
@@ -83,6 +86,11 @@ def analytics(http, sym, typ, interval, table, now, first_hint, deadline):
 def main():
     p = base_args("Kraken Futures funding és analitika (K-006, 3.3)")
     args = p.parse_args()
+    if not args.root and not args.dry_run:
+        print("Ez a forrás a felhasználási feltételei miatt nem kerülhet a nyilvános tárolóba: mentéshez adj meg "
+              "--root <helyi/privát mappa> kapcsolót (a gyűjtés a privát Medusa-data-private tárolóban fut), "
+              "vagy használd a --dry-run módot.", file=sys.stderr)
+        return 2
     root = out_root(args, "kraken_futures")
     stamp = utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
     now = int(time.time())

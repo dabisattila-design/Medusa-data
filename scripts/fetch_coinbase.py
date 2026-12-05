@@ -19,7 +19,10 @@ USDT-korrekciójához). Kulcs nélkül.
    A fetch_kraken.py-t nem módosítjuk; ez külön gyűjtés. Kimenet: data/kraken_usdt/USDTUSD_1h.csv, USDTUSD_1d.csv
    Oszlopok: ts_s, time_utc, open, high, low, close, vwap, volume, count. Csak lezárt gyertya.
 
-Közzétételi késés: valós idejű. Licenc / felhasználási feltétel: Coinbase és Kraken feltételei (lásd README, PR).
+Közzétételi késés: valós idejű.
+Felhasználási feltétel: a Coinbase és a Kraken feltételei miatt a nyers adat nem kerül nyilvános tárolóba (felhasználói
+döntés, 2026-12-05). Mentéshez kötelező a --root <helyi/privát mappa>; a gyűjtés a privát
+dabisattila-design/Medusa-data-private tárolóban fut.
 Kilépési kód: 1, ha bármelyik fő lekérés meghiúsult (a sikeres részek ekkor is mentésre kerülnek).
 """
 import os, sys, time
@@ -53,6 +56,11 @@ def coinbase(http, prod, table, now, deadline):
 def main():
     p = base_args("Coinbase órás gyertyák és Kraken USDTUSD (K-006, 3.4)")
     args = p.parse_args()
+    if not args.root and not args.dry_run:
+        print("Ez a forrás a felhasználási feltételei miatt nem kerülhet a nyilvános tárolóba: mentéshez adj meg "
+              "--root <helyi/privát mappa> kapcsolót (a gyűjtés a privát Medusa-data-private tárolóban fut), "
+              "vagy használd a --dry-run módot.", file=sys.stderr)
+        return 2
     stamp = utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
     now = int(time.time())
     deadline = Deadline(args.time_limit or 20 * 60)

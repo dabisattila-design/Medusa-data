@@ -24,7 +24,8 @@ Közzétételi késés: valós idejű (az órás sor az óra végén lezárul).
 Felhasználási feltétel: a Deribit Exchange Membership Terms (Deribit FZE) 2.10. pontja a piaci és származtatott adat
 közzétételét írásos engedélyhez köti (D-012 tervezet, 6. pont). Ezért a szkript a nyilvános tároló data/ mappájába
 NEM ír: mentéshez kötelező a --root <helyi vagy privát mappa>; --dry-run módban (PR-ellenőrzés) nem ment semmit.
-Az external-data munkafolyamat csak PR-ellenőrzésként futtatja. Visszakapcsolás csak a Deribit írásos engedélyével.
+Az external-data munkafolyamat csak PR-ellenőrzésként futtatja; a gyűjtés a privát dabisattila-design/Medusa-data-private
+tárolóban fut (felhasználói döntés, 2026-12-05). Nyilvános közlés csak a Deribit írásos engedélyével.
 Állapot: data/deribit/state.json (melyik fájl visszamenőleges letöltése teljes).
 Kilépési kód: 1, ha bármelyik fő lekérés meghiúsult (a sikeres részek ekkor is mentésre kerülnek).
 """

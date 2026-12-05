@@ -1,7 +1,7 @@
 name: external-data
 
-# K-006: külső, kulcs nélküli források (Deribit csak PR-ellenőrzésként, Kraken Futures, Coinbase + Kraken USDTUSD, Fear & Greed,
-# Coin Metrics, CFTC). Minden forrás külön lépés: egy hibás forrás nem állítja meg a többit.
+# K-006: külső, kulcs nélküli források. Nyilvános gyűjtés: Fear & Greed, Coin Metrics, CFTC. Deribit, Kraken Futures,
+# Coinbase + Kraken USDTUSD: csak PR-ellenőrzés (a gyűjtés a privát tárolóban fut). Minden forrás külön lépés: egy hibás forrás nem állítja meg a többit.
 on:
   schedule:
     - cron: "7 0 * * *"      # napforduló után: az előző napi gyertyák lezárultak
@@ -41,17 +41,19 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      # Deribit: a nyers adat nem kerülhet nyilvános tárolóba (Deribit tagsági feltételek 2.10. pont; D-012 tervezet,
-      # 6. pont), ezért ütemezett és kézi futásban nem fut, csak PR-ellenőrzésként (--dry-run, nem ment).
-      # Visszakapcsolás csak a Deribit írásos engedélye után: a feltétel törlése és a data/deribit felvétele a mentésbe.
+      # Deribit, Kraken Futures, Kraken USDTUSD, Coinbase: a forrás felhasználási feltételei miatt a nyers adat nem kerül
+      # nyilvános tárolóba (felhasználói döntés, 2026-12-05). Gyűjtésük a privát dabisattila-design/Medusa-data-private
+      # tárolóban fut (ugyanezekkel a szkriptekkel); itt csak PR-ellenőrzésként (--dry-run, nem ment).
       - name: Deribit (DVOL, perpetual funding) – csak PR-ellenőrzés
         if: github.event_name == 'pull_request'
         continue-on-error: true
         run: python scripts/fetch_deribit.py $ARGS
-      - name: Kraken Futures (funding, analitika)
+      - name: Kraken Futures (funding, analitika) – csak PR-ellenőrzés
+        if: github.event_name == 'pull_request'
         continue-on-error: true
         run: python scripts/fetch_kraken_futures.py $ARGS
-      - name: Coinbase (BTC-USD, ETH-USD 1h) + Kraken USDTUSD
+      - name: Coinbase (BTC-USD, ETH-USD 1h) + Kraken USDTUSD – csak PR-ellenőrzés
+        if: github.event_name == 'pull_request'
         continue-on-error: true
         run: python scripts/fetch_coinbase.py $ARGS
       - name: Fear & Greed (alternative.me)
@@ -68,7 +70,7 @@ jobs:
         run: |
           git config user.name "medusa-data-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for d in data/kraken_futures data/coinbase data/kraken_usdt data/fng data/coinmetrics data/cftc; do
+          for d in data/fng data/coinmetrics data/cftc; do
             if [ -e "$d" ]; then git add "$d"; fi
           done
           if git diff --cached --quiet; then
