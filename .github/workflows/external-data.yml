@@ -1,0 +1,79 @@
+name: external-data
+
+# K-006: külső, kulcs nélküli források (Deribit, Kraken Futures, Coinbase + Kraken USDTUSD, Fear & Greed,
+# Coin Metrics, CFTC). Minden forrás külön lépés: egy hibás forrás nem állítja meg a többit.
+on:
+  schedule:
+    - cron: "7 0 * * *"      # napforduló után: az előző napi gyertyák lezárultak
+    - cron: "37 4 * * *"     # a reggeli (kb. 05:40 UTC) Medusa-jelentés előtt
+    - cron: "37 10 * * *"
+    - cron: "37 16 * * *"
+  workflow_dispatch: {}       # kézi indítás (a visszamenőleges letöltéshez is)
+  pull_request:
+    paths:
+      - ".github/workflows/external-data.yml"
+      - "scripts/k006_common.py"
+      - "scripts/fetch_deribit.py"
+      - "scripts/fetch_kraken_futures.py"
+      - "scripts/fetch_coinbase.py"
+      - "scripts/fetch_fng.py"
+      - "scripts/fetch_coinmetrics.py"
+      - "scripts/fetch_cftc.py"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: medusa-data-push
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # pull request esetén csak ellenőrzés: lekér, összefoglal, nem ment (és nem commitol)
+      ARGS: ${{ github.event_name == 'pull_request' && '--dry-run --time-limit 300' || '' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Deribit (DVOL, perpetual funding)
+        continue-on-error: true
+        run: python scripts/fetch_deribit.py $ARGS
+      - name: Kraken Futures (funding, analitika)
+        continue-on-error: true
+        run: python scripts/fetch_kraken_futures.py $ARGS
+      - name: Coinbase (BTC-USD, ETH-USD 1h) + Kraken USDTUSD
+        continue-on-error: true
+        run: python scripts/fetch_coinbase.py $ARGS
+      - name: Fear & Greed (alternative.me)
+        continue-on-error: true
+        run: python scripts/fetch_fng.py $ARGS
+      - name: Coin Metrics Community (on-chain)
+        continue-on-error: true
+        run: python scripts/fetch_coinmetrics.py $ARGS
+      - name: CFTC COT TFF
+        continue-on-error: true
+        run: python scripts/fetch_cftc.py $ARGS
+      - name: Mentés a tárolóba
+        if: always() && github.event_name != 'pull_request'
+        run: |
+          git config user.name "medusa-data-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for d in data/deribit data/kraken_futures data/coinbase data/kraken_usdt data/fng data/coinmetrics data/cftc; do
+            if [ -e "$d" ]; then git add "$d"; fi
+          done
+          if git diff --cached --quiet; then
+            echo "Nincs új adat."
+          else
+            git commit -m "external: $(date -u +%Y-%m-%dT%H:%MZ)"
+            ok=0
+            for i in 1 2 3; do
+              if git pull --rebase && git push; then ok=1; break; fi
+              git rebase --abort 2>/dev/null || true
+              echo "Push sikertelen ($i/3)"; sleep 20
+            done
+            [ "$ok" = 1 ]
+          fi
