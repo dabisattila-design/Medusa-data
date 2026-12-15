@@ -1,0 +1,64 @@
+name: kraken-data-tartalek
+
+# Tartalék indító: a GitHub 2026-11-10 óta a kraken-data félórás (48/nap) ütemezett futásainak ~95%-át kihagyja,
+# míg a napi 4 ütemezésű munkafolyamatok szinte minden futása elindul. Ez a ritka ütemezésű munkafolyamat
+# kézi indítással (workflow_dispatch) elindítja a kraken-data-t, megvárja, majd a vol-forecast-ot is.
+# 00:05 és 04:30 UTC: a napi gyertya lezárása után (D-006 sor és reggeli jelentés); a többi: napközbeni pótlás.
+
+on:
+  schedule:
+    - cron: "5 0 * * *"
+    - cron: "30 4 * * *"
+    - cron: "13 8 * * *"
+    - cron: "13 12 * * *"
+    - cron: "13 16 * * *"
+    - cron: "13 20 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: kraken-data-tartalek
+  cancel-in-progress: false
+
+jobs:
+  inditas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: kraken-data indítása és megvárása, majd vol-forecast
+        run: |
+          set -u
+          inditas() {  # $1 = munkafolyamat-fájl; visszaadja az új futás azonosítóját
+            local wf="$1" t0 id=""
+            t0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            for i in 1 2 3; do
+              gh api -X POST "repos/$REPO/actions/workflows/$wf/dispatches" -f ref=main && break
+              echo "Indítás sikertelen ($wf, $i/3)" >&2; sleep 30
+            done
+            for i in $(seq 1 12); do
+              sleep 10
+              id=$(gh api "repos/$REPO/actions/workflows/$wf/runs?event=workflow_dispatch&per_page=5" \
+                     --jq "[.workflow_runs[] | select(.created_at >= \"$t0\")][0].id // empty")
+              [ -n "$id" ] && break
+            done
+            echo "$id"
+          }
+          varakozas() {  # $1 = futás-azonosító; legfeljebb 15 perc
+            for i in $(seq 1 90); do
+              st=$(gh api "repos/$REPO/actions/runs/$1" --jq '.status + " " + (.conclusion // "")')
+              case "$st" in completed*) echo "Futás $1: $st"; return 0;; esac
+              sleep 10
+            done
+            echo "Futás $1: nem fejeződött be 15 percen belül"; return 1
+          }
+          kid=$(inditas kraken-data.yml)
+          [ -n "$kid" ] || { echo "A kraken-data futás nem jelent meg"; exit 1; }
+          varakozas "$kid" || true
+          vid=$(inditas vol-forecast.yml)
+          [ -n "$vid" ] && echo "vol-forecast elindítva: $vid"
